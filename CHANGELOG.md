@@ -6,6 +6,66 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-01 — 2D surfaces: wall not transparent after saving artwork; emptied wall still shows old artwork
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo), after client feedback
+**Status:** Local only (PHP/JS syntax checked; not tested in a browser; not deployed)
+
+### Problem
+Client report on tour 13 "56 Crosby-2026", Layout 1, spot p38015
+(`/tours/13?spot_id=68&layout_id=355&hlookat=147&vlookat=-16`):
+1. After saving artwork to a 2D surface, the surface in the tour is no longer transparent — the whole wall area gets a
+   pale grey/greenish tint around the artwork.
+2. Removing all artwork from a surface and saving still shows the old artwork in the tour; you cannot get an empty wall.
+
+### Root cause
+1. The image shown on the wall in the tour is the state's `hotspot` media, a PNG captured from the editor canvas in
+   `public/canvas/CanvasManager.js` → `exportArtAssignments()` → `captureHotspot()`. It only hid the bounding box and the
+   background image. `addWallColorOverlay()` (added 2025-09-23, commit `a4bf0ef`; colour changed in `c56819b`) puts a
+   full-canvas `rgba(245,245,245,0.3)` rect on the canvas, and the "area" polygon (`rgba(0,255,0,0.1)` + green stroke)
+   and any visible guide lines / labels are also canvas objects. All of them were baked into `hotspot.png`.
+2. `app/Http/Controllers/SurfaceStateController.php` → `update()` only writes the `thumbnail` / `hotspot` media when
+   there are artworks. With no artworks it left the previous `hotspot.png` in place, and `Surface::getStateThumbnail()`
+   kept returning it, so the tour showed the old artworks.
+
+### Decision
+- Hide every non-artwork canvas object during the capture, instead of listing objects one by one, so future overlays
+  cannot leak into the PNG again. Artworks are `type === 'image'` objects, the same rule `removeAllArtwork()` uses.
+- An empty version is treated as an empty wall (same as no version): `''` in shared tours, the existing
+  `images/defaults/no-artwork.png` ("Place Art", near-transparent) in the normal tour. The check uses the artworks,
+  not the media, so versions emptied before this fix display correctly without a data fix. Clicking still works because
+  the click area is the separate `surface_{id}_click` polygon hotspot (`SpotXmlGenerator::addSurfaceClick()`).
+
+### Changes
+1. `public/canvas/CanvasManager.js` → `exportArtAssignments()` → `captureHotspot()`: hides all non-`image` objects and
+   the background image, captures, then restores visibility and the background's original opacity (before it was
+   restored to `100` instead of the original value) and re-renders.
+2. `app/Http/Controllers/SurfaceStateController.php` → `update()`: when there are no assigned artworks, clears the
+   state's `thumbnail` and `hotspot` media collections (thumbnail falls back to the surface background).
+3. `app/Models/Surface.php` → `getStateThumbnail()`: a state with no artworks (`! $state->artworks()->exists()`) is
+   handled like no state (one extra small query per surface on the tour page).
+
+### Not changed / follow-ups
+- Hotspot PNGs saved before this fix still contain the grey overlay. They are fixed by opening the surface in the
+  editor and saving again (e.g. surfaces on tour 13 / layout 355). No automatic regeneration — the PNG is built in the
+  browser.
+- `update()` still deletes all empty versions of the surface/layout when there is more than one version (query-builder
+  delete with a join), which can delete the version just saved. The wall then shows empty, which is what the user
+  wanted, but that delete skips model events (comments, likes, media of those versions are left behind). Pre-existing.
+- `public/canvas/artwork_assignment.js` has an old copy of the same capture code but is not loaded by any view; not
+  changed.
+
+### How to test
+1. Deploy the files (no migration). Hard-refresh the editor page (or bump the cache) so the new `CanvasManager.js` loads.
+2. Open tour 13, layout 355, spot 68 → click a surface → place an artwork → Save. Expected: in the tour only the artwork
+   is drawn; the rest of the wall shows the panorama with no grey/green tint.
+3. Open the same surface → remove all artworks → Save. Expected: the wall shows no artwork in the tour (only the faint
+   "Place Art" placeholder in the normal tour, nothing in a shared tour), and the surface is still clickable.
+4. Versions page (`/tours/13/surfaces?layout_id=355`): the emptied version's thumbnail is the plain wall background.
+
+---
+
 ## 2026-11-11 — Collector sync reports what changed (new / updated with changes / no changes)
 
 **Type:** Feature

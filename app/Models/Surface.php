@@ -128,8 +128,17 @@ class Surface extends Model implements HasMedia
             return '';
         }
 
+        // A version with no artworks is an empty wall, same as no version at all.
+        // Checked by artworks (not media) so versions emptied before the fix, which
+        // still have an old hotspot.png, also show an empty wall.
+        $state_is_empty = $state && ! $state->artworks()->exists();
+
+        if ($tour_is_shared && $state_is_empty) {
+            return '';
+        }
+
         if ($has_model === 0)  {
-            if (!$state){
+            if (!$state || $state_is_empty){
                 return asset('images/defaults/no-artwork.png');
             }
             return $state->getFirstMediaUrl('hotspot');

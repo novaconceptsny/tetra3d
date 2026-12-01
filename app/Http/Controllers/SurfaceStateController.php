@@ -240,6 +240,11 @@ class SurfaceStateController extends Controller
             ))
                 ->usingFileName('hotspot.png')
                 ->toMediaCollection('hotspot');
+        } else {
+            // All artworks were removed: drop the old images, otherwise the tour keeps showing
+            // the previous artworks (hotspot) and the versions page the previous thumbnail.
+            $state->clearMediaCollection('thumbnail');
+            $state->clearMediaCollection('hotspot');
         }
 
         $state->artworks()->detach();

@@ -981,8 +981,19 @@ class CanvasManager {
         });
 
         const captureHotspot = () => {
-            this.boundingBox.opacity = 0;  // hide bounding box
-            this.artworkCanvas.backgroundImage.opacity = 0;  // hide background image
+            // The hotspot PNG is shown on the wall in the tour, so it must contain only the artworks.
+            // Hide every non-artwork object (bounding box, pale grey wall overlay, green area polygon,
+            // guide lines / labels, drop indicators) — otherwise they are baked into the PNG and the
+            // wall is no longer transparent in the tour. Artworks are the 'image' objects (see removeAllArtwork()).
+            const hidden = this.artworkCanvas.getObjects()
+                .filter((obj) => obj.type !== 'image' && obj.visible !== false);
+            hidden.forEach((obj) => { obj.visible = false; });
+
+            const background = this.artworkCanvas.backgroundImage;
+            const backgroundOpacity = background ? background.opacity : null;
+            if (background) {
+                background.opacity = 0;  // hide background image
+            }
 
             const href = this.artworkCanvas.toDataURL({
                 format: 'png',
@@ -992,8 +1003,11 @@ class CanvasManager {
                 height: this.boundingBox.height + 2,
             });
 
-            this.boundingBox.opacity = 0.2;
-            this.artworkCanvas.backgroundImage.opacity = 100;
+            hidden.forEach((obj) => { obj.visible = true; });
+            if (background) {
+                background.opacity = backgroundOpacity;
+            }
+            this.artworkCanvas.renderAll();
             return href;
         };
 
