@@ -6,6 +6,53 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-01 — Surface editor JS cached by browsers after deploy (transparency fix not used)
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (Blade views compiled and PHP-linted; not tested in a browser)
+
+### Problem
+After deploying the transparency fix (entry "2D surfaces: wall not transparent…" below), a 3'x3' artwork saved on
+tour 13 / Layout 1 / spot p38015 (surface 865) still looked like it had a non-transparent rectangle around it in the tour.
+
+### Root cause
+Production serves `public/canvas/*.js` with no `Cache-Control` header (checked with `curl -I`: only `Last-Modified` /
+`ETag`). The editor loads `canvas/canvas.js` as a module, which imports `./CanvasManager.js` → `./ArtSelection.js`,
+`./CanvasApi.js` with plain URLs. Without `Cache-Control`, browsers cache heuristically (≈10% of the file's age); the old
+`CanvasManager.js` was months old, so a browser could keep running the old `captureHotspot()` for days after the deploy
+and save the grey overlay into `hotspot.png` again. Production does have the new file (checked: it contains the new
+`captureHotspot()` code, Last-Modified 2026-12-01).
+
+### Decision
+Version the module URLs with the file's modification time. The modules import each other with relative URLs, so a
+`?v=` on `canvas.js` alone does not reach `CanvasManager.js`; an import map remaps the resolved URLs. The layout already
+has an import map (three.js) and older browsers accept only one, so the entries are added to that map instead of a
+second one. Rejected: changing server cache headers (server config, outside the repo).
+
+### Changes
+1. `resources/views/layouts/redesign.blade.php` → the `<script type="importmap">`: built in PHP; keeps the `three` /
+   `three/addons/` entries and adds `asset('canvas/X.js') → asset('canvas/X.js')?v=<filemtime>` for
+   `CanvasManager.js`, `ArtSelection.js`, `CanvasApi.js` (skipped if a file is missing).
+2. `resources/views/pages/editor.blade.php` → `canvas.js` script tag: `?v=<filemtime>`.
+
+### Not changed / follow-ups
+- Surfaces saved with the old JS keep the grey overlay in their `hotspot.png` until they are opened in the editor and
+  saved again (after this deploy).
+- If `APP_URL`/`ASSET_URL` does not match the URL the browser uses (e.g. http vs https), the import-map keys do not match
+  and the modules load unversioned as before (no breakage, just no cache-busting).
+- Other `public/canvas` files (`artwork_assignment.js`, `crop_*.js`, `maineditor.js`) are not versioned; the editor
+  page does not load them.
+
+### How to test
+1. Deploy both views, then `php artisan view:clear`.
+2. Open `/surfaces/865?spot_id=68&layout_id=355`, view source: the import map lists
+   `.../canvas/CanvasManager.js?v=<number>`; DevTools → Network shows `CanvasManager.js?v=<number>` loaded.
+3. Place the 3'x3' artwork, save. In the tour only the artwork is drawn on the wall, no lighter rectangle. Opening the
+   state's `hotspot.png` directly shows a transparent (checkerboard) background around the artwork.
+
+---
+
 ## 2026-12-01 — Editor: artwork count badge shows on an empty wall; emptied version deleted on save
 
 **Type:** Bug fix
