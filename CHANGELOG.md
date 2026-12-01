@@ -6,6 +6,48 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-01 — HOTFIX: 500 Server Error on every page using layouts.redesign (e.g. /tours/13)
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (compiled layout checked: no raw Blade left, PHP lint OK; helper output checked). Must be deployed
+right away — production is broken until then.
+
+### Problem
+After deploying the entry below ("Surface editor JS cached by browsers…"), `https://app.tetra3d.com/tours/13` (and
+every other page that extends `layouts.redesign`) returned **500 Server Error**.
+
+### Root cause
+That entry added a multi-line `@php … @endphp` block to `resources/views/layouts/redesign.blade.php`. The same layout
+already uses inline `@php(...)` (line ~84, `@php($notifications = …)`). Blade's PHP-block regex matched from that inline
+`@php(` all the way to the new `@endphp`, so the notifications HTML/Blade (`@foreach`, `@if`, `{{ }}`) between them was
+written into the compiled view as raw PHP → error at render time. The previous check (only `php -l` on the compiled
+file) did not catch it.
+
+### Decision
+No `@php` block in the layout. The import-map logic moved into a helper function; the layout only prints it. Rejected:
+converting the inline `@php(...)` calls — that touches unrelated code.
+
+### Changes
+1. `app/Helpers/general.php` → new `editorImportMap(): array` (same logic as before: `three` entries + `canvas/*.js`
+   modules with `?v=<filemtime>`). Already autoloaded via `composer.json` → `autoload.files`. The file's last lines were
+   LF-only; they are now CRLF like the rest of the repo (no code change there).
+2. `resources/views/layouts/redesign.blade.php` → import map: the `@php … @endphp` block removed; now
+   `{!! json_encode(['imports' => editorImportMap()], …) !!}`, with a Blade comment warning not to add a PHP block here
+   (the comment deliberately does not contain the directive names).
+
+### Not changed / follow-ups
+- Supersedes the import-map part of the entry below; the `editor.blade.php` `?v=` change from that entry stays.
+- Lesson: when checking a Blade change, inspect the compiled output for leftover raw `@…` / `{{ }}`, not only `php -l`.
+
+### How to test
+1. Deploy both files, then `php artisan view:clear`.
+2. Open `/tours/13`. Expected: the tour loads (no 500).
+3. View source: the import map shows `three`, `three/addons/` and the three `…/canvas/*.js?v=<number>` entries.
+4. Any page with a flash message (e.g. save a surface) still shows the toastr notification.
+
+---
+
 ## 2026-12-01 — Surface editor JS cached by browsers after deploy (transparency fix not used)
 
 **Type:** Bug fix

@@ -64,6 +64,30 @@ function resizeBase64Image($base64, $scale)
 }
 
 /**
+ * Import map for layouts/redesign.blade.php.
+ *
+ * The surface editor modules (public/canvas/*.js) import each other with plain relative URLs and the
+ * server sends no Cache-Control, so browsers kept using old copies after a deploy. Each module is mapped
+ * to a URL with its file time, so a changed file is always downloaded again.
+ */
+function editorImportMap(): array
+{
+    $imports = [
+        'three'         => 'https://unpkg.com/three@0.161.0/build/three.module.js',
+        'three/addons/' => 'https://unpkg.com/three@0.161.0/examples/jsm/',
+    ];
+
+    foreach (['CanvasManager.js', 'ArtSelection.js', 'CanvasApi.js'] as $module) {
+        $path = public_path("canvas/{$module}");
+        if (is_file($path)) {
+            $imports[asset("canvas/{$module}")] = asset("canvas/{$module}") . '?v=' . filemtime($path);
+        }
+    }
+
+    return $imports;
+}
+
+/**
  * Format company name with ID for "My Workspace" companies
  * 
  * @param string $companyName

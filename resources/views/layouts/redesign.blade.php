@@ -111,23 +111,10 @@
         })
     </script>
 
-    @php
-        // The surface editor modules (public/canvas/*.js) are imported with plain relative URLs and the
-        // server sends no Cache-Control, so browsers kept using old copies after a deploy. Map each module
-        // to a URL with its file time, so a changed file is always downloaded again.
-        $importMap = [
-            'three'        => 'https://unpkg.com/three@0.161.0/build/three.module.js',
-            'three/addons/' => 'https://unpkg.com/three@0.161.0/examples/jsm/',
-        ];
-        foreach (['CanvasManager.js', 'ArtSelection.js', 'CanvasApi.js'] as $canvasModule) {
-            $canvasModulePath = public_path("canvas/{$canvasModule}");
-            if (is_file($canvasModulePath)) {
-                $importMap[asset("canvas/{$canvasModule}")] = asset("canvas/{$canvasModule}") . '?v=' . filemtime($canvasModulePath);
-            }
-        }
-    @endphp
+    {{-- Built in editorImportMap() (app/Helpers/general.php). Do not add a multi-line PHP block to this
+         layout: Blade pairs it with the inline PHP calls above and the page fails with a 500 error. --}}
     <script type="importmap">
-        {!! json_encode(['imports' => $importMap], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) !!}
+        {!! json_encode(['imports' => editorImportMap()], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) !!}
 </script>
 
     {{-- Wire Elements Pro: needed for the project "Enter" slide-over and layout modals.
