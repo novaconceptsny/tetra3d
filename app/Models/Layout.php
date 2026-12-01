@@ -82,8 +82,10 @@ class Layout extends Model
     {
         $counts = [];
         
-        // Get all surface states for this layout
-        $surfaceStates = $this->surfaceStates()->with('artworks')->get();
+        // Only the active version of each surface is what the tour shows, so only those count.
+        // Inactive versions used to be counted too, so an empty wall could show a badge
+        // for an artwork that is only in an old, unused version.
+        $surfaceStates = $this->surfaceStates()->where('active', 1)->with('artworks')->get();
         
         foreach ($surfaceStates as $surfaceState) {
             foreach ($surfaceState->artworks as $artwork) {

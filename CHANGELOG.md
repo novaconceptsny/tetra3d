@@ -6,6 +6,56 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-01 — Editor: artwork count badge shows on an empty wall; emptied version deleted on save
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (PHP syntax checked; not tested on the server)
+
+### Problem
+After deploying the entry below, in the surface editor for tour 13 / Layout 1 / spot p38015
+(`/surfaces/865?spot_id=68&layout_id=355`) the wall is empty, but the sidebar shows a "1" badge on "Kent 1x1".
+
+### Root cause
+1. `app/Models/Layout.php` → `getArtworkCounts()` (used for `layoutArtworkCounts` in
+   `SurfaceStateController::show()`, shown by `CanvasManager.js` → `updateArtworkBadges()`) counted the artworks of
+   **every** surface version in the layout, active or not. An artwork that is only in an old, inactive version of a wall
+   was counted, although nothing shows it.
+2. `app/Http/Controllers/SurfaceStateController.php` → `update()`: when a surface has more than one version, the
+   cleanup deletes all versions with no artworks — including the version just saved. Emptying a wall therefore deleted
+   the active version and left the surface with no active version, only the older versions with art (which still counted
+   in the badge, see 1). Pre-existing, but hit much more now that emptying a wall works (entry below).
+
+### Decision
+The badge stays a **layout-wide** count (how many times the artwork is on walls in this layout), as designed — but
+only the active version of each surface counts, i.e. what the tour shows. A "1" on an empty wall is still correct if the
+artwork hangs on another wall of the same layout.
+
+### Changes
+1. `app/Models/Layout.php` → `getArtworkCounts()`: only `active = 1` surface states.
+2. `app/Http/Controllers/SurfaceStateController.php` → `update()` → empty-version cleanup: excludes the saved state
+   (`where('surface_states.id', '!=', $state->id)`), so an emptied version stays and stays active.
+
+### Not changed / follow-ups
+- Surfaces emptied between the previous deploy and this one may have **no active version** in their layout. The tour
+  shows them empty (correct). To make one active again, open the surface's versions list and select a version, or empty
+  and save the wall again. Find them with:
+  ```sql
+  SELECT surface_id, layout_id, COUNT(*) versions
+  FROM surface_states GROUP BY surface_id, layout_id HAVING SUM(active) = 0;
+  ```
+- While editing an inactive version, its artworks are not in the starting badge counts (they are added when you drop
+  artworks, as before).
+
+### How to test
+1. Deploy both files (no migration, no cache clear needed).
+2. Open `/surfaces/865?spot_id=68&layout_id=355`. Expected: Kent 1x1 has no badge unless it is on another wall of
+   Layout 1 (check that wall in the tour).
+3. On a surface with 2+ versions: open the active one, remove all artworks, save. Expected: the wall is empty in the tour,
+   the versions list still has that (empty) version marked active, and reopening the editor shows the empty wall.
+
+---
+
 ## 2026-12-01 — 2D surfaces: wall not transparent after saving artwork; emptied wall still shows old artwork
 
 **Type:** Bug fix

@@ -267,8 +267,11 @@ class SurfaceStateController extends Controller
             ->get();
 
         if ($records->count() > 1) {
+            // Keep the version just saved: when the user empties a wall, that empty version must stay
+            // the active one. Deleting it left the surface with no active version.
             SurfaceState::where('surface_id', $surface->id)
                 ->where('layout_id', $layout->id)
+                ->where('surface_states.id', '!=', $state->id)
                 ->leftjoin('artwork_surface_state', 'surface_states.id', '=', 'artwork_surface_state.surface_state_id')
                 ->whereNull('artwork_surface_state.artwork_id')
                 ->delete();
