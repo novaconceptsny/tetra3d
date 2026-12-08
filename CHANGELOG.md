@@ -6,6 +6,86 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-08 — Login sometimes shows "419 Page Expired", user is logged in after refresh (port of earlier fix)
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (not committed, not deployed). Checked locally by sending requests through the HTTP kernel:
+`GET /login` → 200 with `Cache-Control: no-store, private`; form `POST /login` with a stale token → 302 back to
+`/login`; same POST with `Accept: application/json` → 419. PHP lint OK.
+
+### Problem
+On https://app.tetra3d.com/login, submitting the login form sometimes showed **419 Page Expired**. After refreshing
+once or twice the user was logged in (taken to `/tour-360`). This only happened in a browser that still had a live
+session from an earlier visit; never after an explicit logout, and never in a fresh browser.
+
+This was already fixed once, by kent on 2026-06-11 in commit `18a30e2` ("upgrade medialibrarypro and create storage
+folder cleaning"), with a write-up in `docs/login-419-fix.md`. That commit only exists on
+`origin/feature/upgrade-laravel-2` and never reached `app` (or `master`/`dev`/`staging`), so the live site still has
+the bug. This entry ports the fix to `app`.
+
+### Root cause
+The user was still logged in (`SESSION_LIFETIME=120`), but the browser showed a **stale cached copy** of the login
+form (back button, history, restored tab). That copy carries a CSRF token from an old session, so the POST fails the
+CSRF check → `Illuminate\Session\TokenMismatchException` → 419 page. A fresh GET of `/login` would never show the form
+at all, because the `guest` middleware (`App\Http\Middleware\RedirectIfAuthenticated`) redirects logged-in users to
+the dashboard — which is why refreshing "fixed" it.
+- `App\Http\Controllers\Auth\LoginController::__construct()` set no cache headers on `showLoginForm`.
+- `bootstrap/app.php` → `withExceptions` was empty, so a token mismatch always rendered the 419 error page.
+
+### Decision
+Port only the two code changes from `18a30e2`, not the whole commit (it also contains medialibrarypro / composer /
+`auth.json` / temp-upload-cleanup changes that are unrelated).
+
+One deliberate difference from `18a30e2`: the exception handler only redirects normal (HTML) requests. For AJAX/JSON
+requests (`$request->expectsJson()`) it returns `null`, so Laravel still sends the real **419**. The original version
+redirected every request, which would have turned an AJAX 419 into a 302/200 HTML response and broken the
+"session has expired" alert in `resources/views/pages/tour.blade.php` (`xhr.status === 401 || xhr.status === 419`,
+see entry "Company admins can save / delete sculptures in tour layouts", 2026-10-13).
+
+Second difference — **the handler in `18a30e2` never worked**: it type-hinted
+`Illuminate\Session\TokenMismatchException`, but in Laravel 12 `Illuminate\Foundation\Exceptions\Handler::render()`
+calls `prepareException()` first, which turns it into `Symfony\...\HttpException(419)` (original kept as
+`getPrevious()`) *before* render callbacks run, so that callback never matched and users still got the 419 page.
+Verified locally: with the original handler a stale-token POST to `/login` still returned 419. The ported handler
+type-hints `HttpException` and checks `$e->getPrevious() instanceof TokenMismatchException`.
+
+Also added a small `session('status')` alert to the login view (the original doc noted the message was flashed but
+not displayed).
+
+### Changes
+1. `app/Http/Controllers/Auth/LoginController.php` → `__construct()` → added
+   `$this->middleware('cache.headers:no_store')->only('showLoginForm');` so `/login` is sent with
+   `Cache-Control: no-store` and the browser always fetches a fresh form + CSRF token. (`cache.headers` alias is
+   registered in `bootstrap/app.php`.)
+2. `bootstrap/app.php` → `withExceptions` → render callback on `Symfony\Component\HttpKernel\Exception\HttpException`;
+   when `getPrevious()` is a `Illuminate\Session\TokenMismatchException` and the request is not JSON, returns
+   `redirect()->back()->withInput(except _token, password, password_confirmation)->with('status', 'Your session
+   expired — please try again.')`. JSON/AJAX requests fall through to the default 419.
+3. `resources/views/auth/login.blade.php` → added a dismissible `alert-info` box showing `session('status')`, below
+   the existing `session('success')` alert.
+
+### Not changed / follow-ups
+- `docs/login-419-fix.md` from `18a30e2` was not copied; this entry replaces it on `app`.
+- The redirect-back handler applies to **every** web form with an expired token (not just login): the user is sent
+  back to the form with their input (minus passwords) and the "session expired" message, instead of the 419 page.
+  If they are logged out, the `auth` middleware sends them to `/login` as usual.
+- Users with the login page already cached in their browser may hit it once more; after that the page is no longer
+  cached. Even then they now see the login page with the message (or go straight to `/tour-360`), not the 419 page.
+- After deploy run `php artisan optimize:clear` (config/route/view caches) so the new handler and view are used.
+
+### How to test
+1. Open `/login` → in DevTools → Network, the response has `Cache-Control: no-store` (with `private`).
+2. Log in, then press Back to the login page (or open `/login` from history) and submit the form again →
+   expected: no 419 page; you land on `/tour-360` (already logged in).
+3. Logged out: open `/login`, delete the session cookie (or wait > 120 min), submit → expected: back on `/login`
+   with email filled in and the blue "Your session expired — please try again." message; logging in again works.
+4. Tour editor (`/tours/{id}`): expire the session (log out in another tab), then save a sculpture → expected: the
+   existing "session has expired" alert still appears (AJAX still gets 419).
+5. Normal login in a fresh browser works as before.
+
+---
+
 ## 2026-12-01 — HOTFIX: 500 Server Error on every page using layouts.redesign (e.g. /tours/13)
 
 **Type:** Bug fix

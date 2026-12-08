@@ -41,5 +41,22 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('media-library:delete-old-temporary-uploads')->daily();
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // On CSRF token mismatch (419) from a normal form post (e.g. a stale
+        // login page), redirect back instead of showing the "Page Expired"
+        // page. If the user is already logged in, the guest middleware then
+        // forwards them to the dashboard (/tour-360).
+        // AJAX/JSON requests keep the real 419 so front-end code can show its
+        // own "session expired" message (see pages/tour.blade.php).
+        // Note: Laravel converts TokenMismatchException into HttpException(419)
+        // before render callbacks run, so we must match the HttpException.
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\HttpException $e, $request) {
+            if (! $e->getPrevious() instanceof \Illuminate\Session\TokenMismatchException || $request->expectsJson()) {
+                return null;
+            }
+
+            return redirect()
+                ->back()
+                ->withInput($request->except('_token', 'password', 'password_confirmation'))
+                ->with('status', 'Your session expired — please try again.');
+        });
     })->create();
