@@ -6,12 +6,96 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-14 — Employees see (and can open/edit) company projects they are not assigned to
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (not committed, not deployed). PHP lint OK on all changed files. Not tested against data:
+the local MySQL (127.0.0.1:3306) was not running, so no logged-in browser test was done.
+
+### Problem
+An employee account sees projects on https://app.tetra3d.com/tour-360 that she is not a contributor (user) of.
+Expected: employees only see projects they are assigned to; company admins see all projects of their company;
+super admins see everything.
+
+### Root cause
+The rule already exists in `App\Models\Project::scopeRelevant()`: for employees it limits projects to
+`user()->projects()` (the `project_user` pivot = the project's "Contributors"); for other roles it does nothing.
+The company limit comes from the `forCurrentCompany` global scope in `App\Traits\HasCompany`.
+`scopeRelevant` was used by `HomeController::index`, `Livewire\ProjectsList`, `Backend\ProjectController` and
+`TourController::show` (opening a layout), but not by the newer pages:
+- `Tour360Controller::index()` (the main page after login, `/` redirects to `/tour-360`) loaded *all* company
+  projects for every non-super-admin, plus all company layouts in favorites and the global search data
+  (`$favorites`, `$allLayouts`, sent to the page as JSON).
+- `Tour360Controller::edit()` / `update()` / `destroy()` loaded any company project by id (edit returns the full
+  project as JSON), so an employee could also view, change or delete unassigned projects by id.
+- `Livewire\UpdatedTourSwitcher::mount()` (the "Enter" slide-over) listed tours/layouts of any company project.
+- `PhotoController` (2D Curate, `/photo`): `index()` listed all company `is_curate_2d` projects; `getProject()`,
+  `updateProject()`, `updateCollections()`, `destroy()` (collection detach), `storePhotoState()`, `storeSurface()`
+  loaded any company project by id.
+- `ProjectController::update()` (`POST project/update/{id}`, rename) and `SharePageController::index()` (`/share`
+  project list) did the same.
+
+### Decision
+Reuse `Project::relevant()` everywhere a project is listed or loaded by id, instead of a new rule, so all pages
+follow the same definition (assigned via Contributors = visible). Company admins and super admins are unaffected
+(`scopeRelevant` returns no extra condition for them). Lookups by id return 404 for unassigned projects (in
+`Tour360Controller` the lookup was moved above the `try`, so it is a real 404, not a 500 JSON from the catch).
+Not chosen: hiding projects only in the Blade view — the data was still in the page JSON and reachable by id.
+
+### Changes
+1. `app/Http/Controllers/Tour360Controller.php`
+   - `index()` (non-super-admin branch): projects eager load gets `->relevant()`; new `$visibleProjectIds =
+     Project::relevant()->pluck('id')`; `$favorites` and `$allLayouts` get `->whereIn('project_id', $visibleProjectIds)`.
+   - `edit()`, `update()`, `destroy()`: `Project::relevant()->findOrFail($id)` before the `try`.
+2. `app/Livewire/UpdatedTourSwitcher.php` → `mount()`: `abort_unless(Project::relevant()->whereKey($project->id)->exists(), 404)`.
+3. `app/Http/Controllers/PhotoController.php` → `index()`: `Project::relevant()->where('is_curate_2d', true)`;
+   all 6 `Project::findOrFail(` → `Project::relevant()->findOrFail(` (`updateCollections`, `destroy`,
+   `storePhotoState`, `storeSurface`, `getProject`, `updateProject`).
+4. `app/Http/Controllers/ProjectController.php` → `update()`: `Project::relevant()->findOrFail($id)`.
+5. `app/Http/Controllers/SharePageController.php` → `index()`: non-super-admin project list gets `->relevant()`.
+
+### Not changed / follow-ups
+- `/tour-360` still shows "Create New Project" and the edit/delete icons to employees, and employees can still
+  edit/delete projects they *are* assigned to (`ProjectPolicy` says only company admins may create/update/delete,
+  but these routes don't use the policy). Needs a decision from Nova.
+- `$allTours` on `/tour-360` (global search) still lists all company tours; tours are company resources, opening
+  one without a layout is already blocked for non-admins in `TourController::show`.
+- `SharePageController::index()` builds `$layouts` from `Layout::all()` (company scope only) and `$sharedLayouts`
+  by company — employees still see shared layouts of unassigned projects there.
+- `Tour360Controller::toggleFavorite()`, `UpdatedTourSwitcher::toggleFavorite()/deleteLayout()` take a layout id
+  without a project check.
+- Employees with **no** projects assigned now see an empty project list — assign them under the project's
+  Contributors.
+- Check on production which employees were seeing unassigned projects (read-only):
+  ```sql
+  SELECT u.id, u.email, u.company_id, p.id AS project_id, p.name AS project_name
+  FROM users u
+  JOIN model_has_roles mr ON mr.model_id = u.id AND mr.model_type = 'App\\Models\\User'
+  JOIN roles r ON r.id = mr.role_id AND r.name = 'employee'
+  JOIN projects p ON p.company_id = u.company_id
+  LEFT JOIN project_user pu ON pu.project_id = p.id AND pu.user_id = u.id
+  WHERE pu.user_id IS NULL
+  ORDER BY u.id, p.id;
+  ```
+  (Rows = projects each employee could see before this fix but is not assigned to.)
+
+### How to test
+1. Log in as an employee assigned to project A but not project B (same company) → `/tour-360` shows only A;
+   favorites and the global search show no layouts of B.
+2. As that employee: `GET /tour360/edit/{B id}` → 404; Enter on A still opens the tour/layout switcher.
+3. `/photo` (2D Curate) → only assigned 2D projects; `GET /photo/projects/{B id}` → error, not B's data.
+4. Log in as a company admin → `/tour-360` still shows all company projects; edit/delete still work.
+5. Super admin → unchanged (all companies, all projects).
+
+---
+
 ## 2026-12-14 — Log Viewer (/log-viewer) shows "Request failed with status code 500" and "No log files were found"
 
 **Type:** Bug fix
 **Made by:** Claude (AI), requested by Nova (LuckyRyo)
-**Status:** Part 1 (gate null check) deployed to production (pulled on the server): the 500 became a 403, as
-expected. Part 2 (`config/log-viewer.php` → `api_middleware`) local only, not committed or deployed yet.
+**Status:** Deployed (2026-12-14). Confirmed on production: https://app.tetra3d.com/log-viewer lists `/var/log/nginx`
+and `root` (`laravel.log`, `collector.log`), with no red error and no "assets outdated" warning.
 
 ### Problem
 https://app.tetra3d.com/log-viewer loads, but the file list shows a red "Request failed with status code 500:

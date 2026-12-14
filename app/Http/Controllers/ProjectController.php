@@ -57,7 +57,7 @@ class ProjectController extends Controller
                 'name' => 'required|string|max:255',
             ]);
 
-            $project = Project::findOrFail($id);
+            $project = Project::relevant()->findOrFail($id);
             $project->name = $request->input('name');
             $project->save();
             return redirect()->back()->with('success', 'Update Success!');

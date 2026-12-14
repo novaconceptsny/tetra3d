@@ -17,7 +17,8 @@ class PhotoController extends Controller
 {
     public function index()
     {
-        $projects = Project::where('is_curate_2d', true)->get();
+        // relevant(): employees only see projects they are assigned to
+        $projects = Project::relevant()->where('is_curate_2d', true)->get();
         // Get favorite photo states
         $favorites = PhotoState::where('is_favorite', true)
             ->with('photo.project')
@@ -55,7 +56,7 @@ class PhotoController extends Controller
                 'project_id' => 'required|exists:projects,id',
             ]);
 
-            $project = Project::findOrFail($request->project_id);
+            $project = Project::relevant()->findOrFail($request->project_id);
 
             // Find the collection by name and company
             $collection = ArtworkCollection::where('name', $request->collection_name)
@@ -155,7 +156,7 @@ class PhotoController extends Controller
 
                 // Find the project (you may need to pass project_id as a request param or infer it)
                 $projectId = request()->input('project_id');
-                $project   = Project::findOrFail($projectId);
+                $project   = Project::relevant()->findOrFail($projectId);
 
                 // Detach the artwork collection from the project
                 $project->artworkCollections()->detach($artworkCollection->id);
@@ -256,7 +257,7 @@ class PhotoController extends Controller
         try {
             DB::beginTransaction();
 
-            $project = Project::findOrFail($request->project_id);
+            $project = Project::relevant()->findOrFail($request->project_id);
 
             // Create a new layout
             $layout = $project->layouts()->create([
@@ -309,7 +310,7 @@ class PhotoController extends Controller
             ]);
 
             // Get project directly without relationships since we only need company_id
-            $project = Project::findOrFail($validated['project_id']);
+            $project = Project::relevant()->findOrFail($validated['project_id']);
 
             if ($request->has('surface_id')) {
                 // Update existing surface
@@ -436,7 +437,7 @@ class PhotoController extends Controller
     public function getProject($id)
     {
         try {
-            $project = Project::findOrFail($id);
+            $project = Project::relevant()->findOrFail($id);
 
             // Get surfaces for the specific project's company and tour
             $surfaces = $project
@@ -582,7 +583,7 @@ class PhotoController extends Controller
             }
 
             $image = $request->file('image');
-            $project = Project::findOrFail($request->project_id);
+            $project = Project::relevant()->findOrFail($request->project_id);
             $project->name = $request->input('name');
 
             if ($image) {

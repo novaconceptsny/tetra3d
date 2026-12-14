@@ -42,9 +42,12 @@ class Tour360Controller extends Controller
                 ->get();
         } else {
             // For regular users, get only their company with its projects
+            // Employees only see projects they are assigned to (project_user); Project::scopeRelevant
+            // does nothing for company admins, so they still see every project of their company.
             $companies = Company::where('id', $user->company_id)
                 ->with(['projects' => function($query) {
-                    $query->orderBy('created_at', 'desc')
+                    $query->relevant()
+                          ->orderBy('created_at', 'desc')
                           ->withCount(['tours', 'artworkCollections', 'contributors', 'layouts' => fn($q) => $q->onAttachedTour()]);
                 }])
                 ->get();
@@ -53,15 +56,20 @@ class Tour360Controller extends Controller
             // Get all user IDs in this company
             $userIds = User::where('company_id', $company->id)->pluck('id');
 
+            // Projects this user may see (all company projects, or only assigned ones for employees)
+            $visibleProjectIds = Project::relevant()->pluck('id');
+
             // Get favorite layouts for those users
             $favorites = Layout::where('is_favorite', true)
                 ->whereIn('user_id', $userIds)
+                ->whereIn('project_id', $visibleProjectIds)
                 ->onAttachedTour()
                 ->with(['project', 'tour'])
                 ->get();
                 
             // Get all layouts for users in this company
             $allLayouts = Layout::whereIn('user_id', $userIds)
+                ->whereIn('project_id', $visibleProjectIds)
                 ->onAttachedTour()
                 ->with(['project', 'user', 'tour'])
                 ->get();
@@ -109,9 +117,10 @@ class Tour360Controller extends Controller
 
     public function edit($id)
     {
-        try {
-            $project = Project::with('company')->findOrFail($id);
+        // relevant(): employees may only open projects they are assigned to (404 otherwise)
+        $project = Project::relevant()->with('company')->findOrFail($id);
 
+        try {
             // Get all tours
             $tours = Tour::where('company_id', $project->company_id)->get();
 
@@ -212,9 +221,10 @@ class Tour360Controller extends Controller
 
     public function update($id, Request $request)
     {
-        try {
-            $project = Project::findOrFail($id);
+        // relevant(): employees may only change projects they are assigned to (404 otherwise)
+        $project = Project::relevant()->findOrFail($id);
 
+        try {
             // Validate the request
             $request->validate([
                 'name'                   => 'required|string|max:255',
@@ -294,9 +304,10 @@ class Tour360Controller extends Controller
 
     public function destroy($id)
     {
-        try {
-            $project = Project::findOrFail($id);
+        // relevant(): employees may only change projects they are assigned to (404 otherwise)
+        $project = Project::relevant()->findOrFail($id);
 
+        try {
             // Delete the project's thumbnail if it exists
             if ($project->background_url) {
                 Storage::delete($project->background_url);

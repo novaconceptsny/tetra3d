@@ -26,6 +26,9 @@ class UpdatedTourSwitcher extends SlideOver
 
     public function mount(Project $project)
     {
+        // Employees may only open projects they are assigned to
+        abort_unless(Project::relevant()->whereKey($project->id)->exists(), 404);
+
         $this->project        = $project;
         $this->selectedTour   = $project->assignedTours()->first();
         $this->selectedTourId = $this->selectedTour?->id;

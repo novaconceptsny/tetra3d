@@ -21,7 +21,8 @@ class SharePageController extends Controller
             $sharedLayouts = SharedLayout::with('layout')->orderBy('updated_at', 'desc')->get();
         
         } else {
-            $projects = Project::where('company_id', $user->company->id)->get();
+            // relevant(): employees only see projects they are assigned to
+            $projects = Project::relevant()->where('company_id', $user->company->id)->get();
 
             // Fetch shared layouts filtered by user's company
             $sharedLayouts = SharedLayout::with(['layout.project.company'])
