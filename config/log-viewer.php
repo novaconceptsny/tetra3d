@@ -81,8 +81,10 @@ return [
     |
     */
 
+    // Tetra3D: 'web' instead of EnsureFrontendRequestsAreStateful, so the API always gets the login
+    // session (the Referer-based check failed on production -> user null -> 403). See CHANGELOG 2026-12-14.
     'api_middleware' => [
-        \Opcodes\LogViewer\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
+        'web',
         \Opcodes\LogViewer\Http\Middleware\AuthorizeLogViewer::class,
     ],
 

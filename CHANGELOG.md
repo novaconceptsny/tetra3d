@@ -10,7 +10,8 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 **Type:** Bug fix
 **Made by:** Claude (AI), requested by Nova (LuckyRyo)
-**Status:** Local only (not committed, not deployed). PHP lint OK. Server-side steps below still need to be done.
+**Status:** Part 1 (gate null check) deployed to production (pulled on the server): the 500 became a 403, as
+expected. Part 2 (`config/log-viewer.php` → `api_middleware`) local only, not committed or deployed yet.
 
 ### Problem
 https://app.tetra3d.com/log-viewer loads, but the file list shows a red "Request failed with status code 500:
@@ -36,26 +37,40 @@ Two separate issues:
    `mix-manifest.json` hashes differ from `vendor/opcodesio/log-viewer/public/mix-manifest.json`, package v3.24.0).
 
 ### Decision
-Make the gate null-safe in code (a guest must get 403, never 500). The session/Referer issue must be fixed on the
-server, because its cause lives in production config, not in the repo.
+1. Make the gate null-safe in code (a guest must get 403, never 500).
+2. After that was deployed, the page showed "Request failed with status code 403: This action is unauthorized." So
+   the API requests still had no session. Production `.env` checked: only `APP_URL=http://app.tetra3d.com`; no
+   `SANCTUM_STATEFUL_DOMAINS` / `SESSION_DOMAIN`, so by config the host should match. The exact reason the Referer
+   check fails on the server was not found. Instead of depending on it, `log-viewer.api_middleware` now uses the
+   normal `web` middleware group (session, cookies, CSRF). The API then gets the same login session as the page
+   (whose `web` route already passes the gate). Rejected: `LOG_VIEWER_API_STATEFUL_DOMAINS` in `.env` — it still
+   depends on the browser sending a Referer that matches, which is what fails.
+   CSRF stays protected: `web` includes CSRF verification, and Log Viewer's axios sends `X-XSRF-TOKEN` from the
+   `XSRF-TOKEN` cookie on POST/DELETE.
 
 ### Changes
 1. `app/Providers/AuthServiceProvider.php` → `boot()` → `viewLogViewer` gate: `return $user->isAdmin();` →
    `return $user?->isAdmin() ?? false;` (with comment).
+2. `config/log-viewer.php` → `api_middleware`: replaced
+   `\Opcodes\LogViewer\Http\Middleware\EnsureFrontendRequestsAreStateful::class` with `'web'` (kept
+   `AuthorizeLogViewer::class`), with comment.
 
 ### Not changed / follow-ups
-- With only this code change, the Log Viewer API returns **403** instead of 500 until the session issue is fixed on
-  the server:
+- Server steps (from `/var/www/tetra3d`). Steps 1–2 are no longer needed for the fix after change 2, but they are
+  still worth doing:
   1. `grep -E '^(APP_URL|SANCTUM_STATEFUL_DOMAINS|SESSION_DOMAIN)' .env` — `APP_URL` should be
      `https://app.tetra3d.com`; `SANCTUM_STATEFUL_DOMAINS` should be absent or contain `app.tetra3d.com`.
      Alternative: add `'api_stateful_domains' => ['app.tetra3d.com'],` to `config/log-viewer.php`.
   2. `sudo grep -ri referrer /etc/nginx/` — a `no-referrer` policy breaks the check; use
      `strict-origin-when-cross-origin` or `same-origin`.
-  3. `php artisan config:clear` (or `config:cache` if the site uses a cached config).
+  3. After pulling change 2: `php artisan config:clear` (or `config:cache` if the site uses a cached config) and
+     `php artisan route:clear` (or `route:cache`) — the API middleware is read when routes are registered.
   4. `php artisan log-viewer:publish` to remove the "assets outdated" warning; commit the updated
      `public/vendor/log-viewer/` files so the next deploy doesn't restore the old ones.
 
 ### How to test
+0. `php artisan tinker --execute="echo implode(', ', app('router')->getRoutes()->getByName('log-viewer.folders')->gatherMiddleware());"`
+   → shows `web` and `AuthorizeLogViewer`, not `EnsureFrontendRequestsAreStateful`.
 1. Log in as an admin, open https://app.tetra3d.com/log-viewer → file list shows `laravel.log` etc., no red error,
    no yellow warning.
 2. Logged out, open https://app.tetra3d.com/log-viewer/api/folders → 403 (not 500), and no new
