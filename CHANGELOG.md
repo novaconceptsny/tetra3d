@@ -6,6 +6,63 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-14 — Log Viewer (/log-viewer) shows "Request failed with status code 500" and "No log files were found"
+
+**Type:** Bug fix
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (not committed, not deployed). PHP lint OK. Server-side steps below still need to be done.
+
+### Problem
+https://app.tetra3d.com/log-viewer loads, but the file list shows a red "Request failed with status code 500:
+Server Error" and "No log files were found". There is also a yellow "Front-end assets are outdated. To update, please
+run php artisan log-viewer:publish" warning.
+
+Production `storage/logs/laravel.log` (2026-12-14 16:47:01):
+`Call to a member function isAdmin() on null at /var/www/tetra3d/app/Providers/AuthServiceProvider.php:60`,
+called from `Opcodes\LogViewer\Http\Middleware\AuthorizeLogViewer` → `LogViewerService::auth()` → `Gate::authorize`.
+
+### Root cause
+Two separate issues:
+1. **500 crash:** the `viewLogViewer` gate in `app/Providers/AuthServiceProvider.php` → `boot()` accepts `?User $user`
+   but called `$user->isAdmin()` without a null check. The Log Viewer page itself (web middleware) has a session,
+   but its JS API calls (`/log-viewer/api/...`) go through
+   `Opcodes\LogViewer\Http\Middleware\EnsureFrontendRequestsAreStateful`, which only starts the session when the
+   request's `Referer`/`Origin` host matches `config('log-viewer.api_stateful_domains')` or `config('sanctum.stateful')`.
+   On production that does not match, so the API request has no user → `null->isAdmin()` → 500.
+   The exact reason it doesn't match is in the production environment, not in the repo (no Referrer-Policy found in
+   the code). Likely: production `.env` sets `SANCTUM_STATEFUL_DOMAINS` without `app.tetra3d.com`, `APP_URL` is
+   wrong, nginx sends `Referrer-Policy: no-referrer`, or the config cache is stale.
+2. **Yellow warning:** `public/vendor/log-viewer/` holds assets from an older package version (its
+   `mix-manifest.json` hashes differ from `vendor/opcodesio/log-viewer/public/mix-manifest.json`, package v3.24.0).
+
+### Decision
+Make the gate null-safe in code (a guest must get 403, never 500). The session/Referer issue must be fixed on the
+server, because its cause lives in production config, not in the repo.
+
+### Changes
+1. `app/Providers/AuthServiceProvider.php` → `boot()` → `viewLogViewer` gate: `return $user->isAdmin();` →
+   `return $user?->isAdmin() ?? false;` (with comment).
+
+### Not changed / follow-ups
+- With only this code change, the Log Viewer API returns **403** instead of 500 until the session issue is fixed on
+  the server:
+  1. `grep -E '^(APP_URL|SANCTUM_STATEFUL_DOMAINS|SESSION_DOMAIN)' .env` — `APP_URL` should be
+     `https://app.tetra3d.com`; `SANCTUM_STATEFUL_DOMAINS` should be absent or contain `app.tetra3d.com`.
+     Alternative: add `'api_stateful_domains' => ['app.tetra3d.com'],` to `config/log-viewer.php`.
+  2. `sudo grep -ri referrer /etc/nginx/` — a `no-referrer` policy breaks the check; use
+     `strict-origin-when-cross-origin` or `same-origin`.
+  3. `php artisan config:clear` (or `config:cache` if the site uses a cached config).
+  4. `php artisan log-viewer:publish` to remove the "assets outdated" warning; commit the updated
+     `public/vendor/log-viewer/` files so the next deploy doesn't restore the old ones.
+
+### How to test
+1. Log in as an admin, open https://app.tetra3d.com/log-viewer → file list shows `laravel.log` etc., no red error,
+   no yellow warning.
+2. Logged out, open https://app.tetra3d.com/log-viewer/api/folders → 403 (not 500), and no new
+   `isAdmin() on null` entry in `storage/logs/laravel.log`.
+
+---
+
 ## 2026-12-08 — Login sometimes shows "419 Page Expired", user is logged in after refresh (port of earlier fix)
 
 **Type:** Bug fix

@@ -57,7 +57,9 @@ class AuthServiceProvider extends ServiceProvider
         Gate::policy(SculptureModel::class, SculptureModelPolicy::class);
 
         Gate::define('viewLogViewer', function (?User $user) {
-            return $user->isAdmin();
+            // $user is null when the request has no login session (e.g. a Log Viewer API call
+            // without a matching Referer) -> deny with 403 instead of crashing with a 500.
+            return $user?->isAdmin() ?? false;
         });
 
         Gate::define('perform-admin-actions', function (User $user){
