@@ -158,7 +158,8 @@
                             </div>
                             <div class="layout-section">
                                 <div class="row">
-                                    <!-- Create New Project Card - First in List -->
+                                    <!-- Create New Project Card - First in List (not for employees) -->
+                                    @can('manage-projects')
                                     <div class="col-md-3 layout-item">
                                         <div class="card bg-white card-layout">
                                             <button
@@ -170,6 +171,7 @@
                                             </button>
                                         </div>
                                     </div>
+                                    @endcan
 
                                     <!-- Existing Projects -->
                                     @if($company->projects->count() > 0)
@@ -191,6 +193,7 @@
                                                             <p class="card-text mb-0">
                                                                 <span>{{ $project->name }}</span>
                                                             </p>
+                                                            @can('manage-projects')
                                                             <div class="action-icons">
                                                                 <button class="btn btn-link p-0 me-2" onclick="handleEditProject({{ $project->id }})">
                                                                     <i class="fas fa-edit"></i>
@@ -199,6 +202,7 @@
                                                                     <i class="fas fa-trash"></i>
                                                                 </button>
                                                             </div>
+                                                            @endcan
                                                         </div>
 
                                                         <div class="mb-1">
@@ -358,7 +362,9 @@
             </div>
             <div class="modal-footer justify-content-center">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                @can('manage-projects')
                 <button type="button" class="btn btn-primary" id="editProjectBtn">Edit Project</button>
+                @endcan
             </div>
         </div>
     </div>
@@ -957,10 +963,14 @@
                 noToursModal.show();
 
                 // Set up the Edit Project button to edit the current project
-                document.getElementById('editProjectBtn').onclick = function() {
-                    noToursModal.hide();
-                    handleEditProject(projectId);
-                };
+                // Button is not rendered for employees (gate manage-projects)
+                const editProjectBtn = document.getElementById('editProjectBtn');
+                if (editProjectBtn) {
+                    editProjectBtn.onclick = function() {
+                        noToursModal.hide();
+                        handleEditProject(projectId);
+                    };
+                }
                 return;
             }
 

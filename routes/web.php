@@ -113,11 +113,14 @@ Route::group(['middleware' => 'auth'], function () {
 
     Route::controller(Tour360Controller::class)->group(function () {
         Route::get('/tour-360', 'index')->name('tour-360.index');
-        Route::get('/tour360/create/{companyId}', 'create')->name('tour360.create');
-        Route::get('/tour360/edit/{id}', 'edit')->name('tour360.edit');
-        Route::post('/tour360/store', 'store')->name('tour360.store');
-        Route::post('/tour360/update/{id}', 'update')->name('tour360.update');
-        Route::post('/tour360/destroy/{id}', 'destroy')->name('tour360.destroy');
+        // Create / edit / delete projects: not for employees (gate 'manage-projects')
+        Route::middleware('can:manage-projects')->group(function () {
+            Route::get('/tour360/create/{companyId}', 'create')->name('tour360.create');
+            Route::get('/tour360/edit/{id}', 'edit')->name('tour360.edit');
+            Route::post('/tour360/store', 'store')->name('tour360.store');
+            Route::post('/tour360/update/{id}', 'update')->name('tour360.update');
+            Route::post('/tour360/destroy/{id}', 'destroy')->name('tour360.destroy');
+        });
         Route::post('/tour360/toggle-favorite/{id}', 'toggleFavorite')->name('tour360.toggle-favorite');
     });
 
@@ -132,11 +135,12 @@ Route::group(['middleware' => 'auth'], function () {
         Route::post('/photo/{id}/edit', 'edit')->name('photo.edit');
         Route::post('/photo/{id}/toggle-favorite', 'toggleFavorite')->name('photo.toggle-favorite');
         Route::get('/photo/projects/{id}', 'getProject')->name('photo.projects.get');
-        Route::post('/photos-store-project', 'storeProject')->name('photo.store-project');
-        Route::post('/photos-update-project', 'updateProject')->name('photo.update-project');
+        // Create / edit 2D projects: not for employees (gate 'manage-projects')
+        Route::post('/photos-store-project', 'storeProject')->name('photo.store-project')->middleware('can:manage-projects');
+        Route::post('/photos-update-project', 'updateProject')->name('photo.update-project')->middleware('can:manage-projects');
     });
 
-    Route::post('project/update/{id}', [ProjectController::class, 'update'])->name('project.update');
+    Route::post('project/update/{id}', [ProjectController::class, 'update'])->name('project.update')->middleware('can:manage-projects');
 
     Route::post('inventory/artworks/add', [InventoryController::class, 'addArtworks'])->name('inventory.artworks.add');
 

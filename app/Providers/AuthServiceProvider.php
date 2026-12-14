@@ -62,6 +62,13 @@ class AuthServiceProvider extends ServiceProvider
             return $user?->isAdmin() ?? false;
         });
 
+        // Create / edit / delete projects (/tour-360 and 2D Curate). Everyone except employees:
+        // company admins, users without a role ("Individual" / My Workspace) and super admins (Gate::after).
+        // Employees only work inside the projects they are assigned to.
+        Gate::define('manage-projects', function (User $user) {
+            return ! $user->isEmployee();
+        });
+
         Gate::define('perform-admin-actions', function (User $user){
             return $user->isSuperAdmin();
         });

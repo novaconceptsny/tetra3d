@@ -6,6 +6,69 @@ and add an entry for every change you make (see `CLAUDE.md` for the format).
 
 ---
 
+## 2026-12-14 — Employees can no longer create, edit or delete projects
+
+**Type:** Feature
+**Made by:** Claude (AI), requested by Nova (LuckyRyo)
+**Status:** Local only (not committed, not deployed). PHP lint OK; both changed Blade views compile to valid PHP;
+route middleware checked with `gatherMiddleware()`. Not tested with a logged-in employee (local MySQL not running).
+
+### Problem
+Follow-up to the entry "Employees see (and can open/edit) company projects they are not assigned to" (same day,
+commit `55a0705`). Employees still saw "Create New Project" and the edit/delete icons on `/tour-360`, the
+"Create New Project" / "Edit project" buttons on 2D Curate (`/photo`), and could create projects and edit or delete
+the projects they are assigned to. Nova decided: employees must not create, edit or delete projects at all.
+
+### Root cause
+The project create/edit/delete routes in `routes/web.php` (`Tour360Controller::create/edit/store/update/destroy`,
+`PhotoController::storeProject/updateProject`, `ProjectController::update`) only had the `auth` middleware, and the
+views showed the buttons to every user. `App\Policies\ProjectPolicy` (company admins only) exists but is used only
+by the backend `Backend\ProjectController`.
+
+### Decision
+New gate `manage-projects` = "not an employee", used as route middleware and with `@can` in the views.
+Not `ProjectPolicy`: it allows only company admins, which would also block users **without a role** ("Individual" /
+"My Workspace" accounts, see `User::role()`), who create their own projects. Super admins pass via the existing
+`Gate::after` in `AuthServiceProvider`.
+Employees keep working **inside** their assigned projects (Enter, layouts, photos, collections, surfaces) — only
+creating/editing/deleting the project itself is blocked.
+
+### Changes
+1. `app/Providers/AuthServiceProvider.php` → `boot()`: new `Gate::define('manage-projects', fn (User $user) => ! $user->isEmployee())`.
+2. `routes/web.php`
+   - `Tour360Controller` group: `tour360.create`, `tour360.edit`, `tour360.store`, `tour360.update`,
+     `tour360.destroy` wrapped in `Route::middleware('can:manage-projects')->group(...)` (same URLs and names).
+     `tour-360.index` and `tour360.toggle-favorite` unchanged.
+   - `photo.store-project`, `photo.update-project`, `project.update`: `->middleware('can:manage-projects')`.
+3. `resources/views/tour360/index.blade.php`: `@can('manage-projects')` around the "Create New Project" card, the
+   edit/delete icons on each project card, and the "Edit Project" button in the "No Tours Assigned" modal
+   (`#editProjectBtn`); `handleEnterProject()` JS now checks the button exists before setting `onclick`.
+   Note: do not write `@can(...)` inside JS comments in Blade — Blade compiles it (this broke the view once while
+   making this change).
+4. `resources/views/photo/index.blade.php`: `@can('manage-projects')` around the "Create New Project" card and the
+   "Edit project" button.
+
+### Not changed / follow-ups
+- Employees with an employee role get **403** if they call these URLs directly (e.g. old open tab).
+- "No Tours Assigned" modal: employees now only see "Close" — a company admin must add tours to the project.
+- Inside a 2D project employees can still add/remove collections (`photo.collections.update`, `photo.destroy`
+  module `artworks`) — that is working in the project, not editing the project; change if Nova wants otherwise.
+- Remaining follow-ups from the previous entry (Share page layouts, layout favorite/delete without project check)
+  still open.
+- After deploying: `php artisan route:clear` (or `route:cache`) and `php artisan view:clear`.
+
+### How to test
+1. Employee: `/tour-360` → no "Create New Project" card, no edit/delete icons; "Enter" still works.
+   A project without tours → modal shows only "Close".
+2. Employee: `/photo` → no "Create New Project" card; inside a project no "Edit project" button.
+3. Employee: `GET /tour360/edit/{id}` or `POST /tour360/destroy/{id}` (e.g. from the console with the CSRF token)
+   → 403.
+4. Company admin and an "Individual" (My Workspace) user: create, edit, delete projects on `/tour-360` and create/edit
+   on `/photo` still work.
+5. Super admin: unchanged.
+
+---
+
 ## 2026-12-14 — Employees see (and can open/edit) company projects they are not assigned to
 
 **Type:** Bug fix

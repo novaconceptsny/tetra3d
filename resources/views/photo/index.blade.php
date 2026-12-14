@@ -73,6 +73,7 @@
                                         <p class="text-center">No projects found.</p>
                                     </div>
                                 @endif
+                                @can('manage-projects')
                                 <div class="col-md-3 layout-item">
                                     <div class="card bg-white card-layout">
                                         <button class="add-image-btn create-new-box" data-mode="create" data-bs-toggle="modal" data-bs-target="#projectModal">
@@ -81,6 +82,7 @@
                                         </button>
                                     </div>
                                 </div>
+                                @endcan
                             </div>
                         </div>
                     </div>
@@ -98,7 +100,9 @@
                             <div class="project-name" id="project-name"></div>
                         </div>
                         <div class="col text-end">
+                            @can('manage-projects')
                             <button class="btn btn-primary" data-mode="edit"  data-bs-toggle="modal" data-bs-target="#projectModal"><i class="fas fa-pen"></i> Edit project</button>
+                            @endcan
                         </div>
                     </div>
                 </div>
